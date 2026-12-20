@@ -1,6 +1,7 @@
 (() => {
 "use strict";
 const get = id => document.getElementById(id);
+let cloudSyncBusy = false;
 const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const icons = {
   dashboard:'<rect x="3" y="3" width="7" height="7" rx="1.4"/><rect x="14" y="3" width="7" height="7" rx="1.4"/><rect x="3" y="14" width="7" height="7" rx="1.4"/><rect x="14" y="14" width="7" height="7" rx="1.4"/>',
@@ -798,9 +799,44 @@ function archive(){
     </div>
     <pre id="portfolioPreview" class="portfolio-preview" hidden></pre>
   </section>`;
+  const cloudCfg=window.QACloudSync?QACloudSync.loadConfig():{token:"",gistId:"",lastSyncedAt:"",lastRemoteUpdatedAt:"",deviceLabel:""};
+  const defaultDev=/Mobi|Android|iPhone|iPad/i.test(navigator.userAgent||"")?"手机浏览器":"电脑浏览器";
+  const fmtSyncTime=iso=>{if(!iso)return "尚未同步";const d=new Date(iso);return Number.isNaN(d.getTime())?iso:d.toLocaleString("zh-CN",{hour12:false});};
+  const cloudSyncCard=window.QACloudSync?`<section class="surface lesson-pane cloud-sync-card">
+    <div class="block-head"><h2>跨设备一键云同步（手机 ↔ 电脑）</h2><span class="tag" id="cloudSyncTag">${cloudCfg.token?"已配置密钥 · 可随时同步":"首次需填 1 次密钥"}</span></div>
+    <p class="muted">通过您自己 GitHub 账号下的<strong>私密空间（Secret Gist，不会出现在公开主页或搜索结果中，但拿到直链的人可查看，请勿外泄直链与密钥）</strong>同步进度。手机和电脑粘贴同一个密钥后，会自动认出同一个云存档，不用手动抄编号；密钥只存在本机浏览器里，绝不上传云端、绝不打进备份文件。</p>
+    <details class="fold"><summary>首次使用？30 秒申请最小权限密钥（点这里看 3 步指引）</summary>
+      <div class="example">
+        <ol>
+          <li>点击直达链接打开 GitHub 密钥页（已帮您自动填好名称并<strong>只勾选最小权限 gist</strong>）：<br><a href="https://github.com/settings/tokens/new?scopes=gist&description=QA-CAMP-Cloud-Sync" target="_blank" rel="noopener">前往 GitHub 一键生成仅含 gist 权限的私人密钥</a></li>
+          <li>有效期（Expiration）建议选 90 days 或 No expiration，拉到页面最底部点绿色按钮 <strong>Generate token</strong>。</li>
+          <li>复制生成的 <code>ghp_...</code> 密钥，分别粘贴到电脑和手机的下方输入框点「保存密钥」（记一份在自己备忘录里方便给手机贴一次）。以后练完点「一键上传」，另一台设备点「一键拉取」即可无缝衔接！</li>
+        </ol>
+      </div>
+    </details>
+    <div class="field-grid">
+      <label class="field">当前设备名称（便于识别谁刚同步过）
+        <input id="cloudDeviceInput" value="${esc(cloudCfg.deviceLabel||defaultDev)}" maxlength="40" placeholder="如：我的手机 / 家里电脑">
+      </label>
+      <label class="field">GitHub 私人密钥（只勾选 gist 权限）
+        <div class="cloud-token-row">
+          <input id="cloudTokenInput" type="password" autocomplete="off" spellcheck="false" value="${esc(cloudCfg.token||"")}" placeholder="粘贴 ghp_ 或 github_pat_ 开头的密钥">
+          <button type="button" id="cloudToggleToken" class="secondary">显示</button>
+        </div>
+      </label>
+    </div>
+    <div class="buttons">
+      <button type="button" id="cloudSaveCfgBtn">保存密钥</button>
+      <button type="button" class="primary" id="cloudPushBtn">一键上传进度到云端</button>
+      <button type="button" class="secondary" id="cloudPullBtn">一键从云端拉取并合并</button>
+      ${cloudCfg.token?`<button type="button" id="cloudClearCfgBtn">清除本机密钥</button>`:""}
+    </div>
+    <p class="muted" id="cloudMetaLine">上次同步：${esc(fmtSyncTime(cloudCfg.lastSyncedAt))}${cloudCfg.gistId?" ｜ 已绑定私密云存档（ID 尾号 …"+esc(cloudCfg.gistId.slice(-6))+"）":""}</p>
+    <p id="cloudSyncStatus" class="muted" role="status"></p>
+  </section>`:"";
   const backupCard=`<section class="surface lesson-pane">
-    <div class="block-head"><h2>学习进度备份与同步</h2><span class="tag">HTML 本地版 ↔ localhost 互通</span></div>
-    <p class="muted">因为浏览器安全限制，双击打开的 <code>index.html</code> 和 <code>http://localhost:8000</code> 进度互相隔离。只需两步就能把进度完整搬过来：先在<strong>有记录的那一版</strong>点「导出进度备份」，再切到<strong>目标网址</strong>点「导入进度备份」即可。</p>
+    <div class="block-head"><h2>离线文件备份与导入（兜底方案）</h2><span class="tag">HTML 本地版 ↔ localhost ↔ 公网版互通</span></div>
+    <p class="muted">不联网或想本地留一份存档时，可点「导出进度备份」保存 <code>.json</code> 文件，再到另一台设备点「导入进度备份」安全合并（导入不会删除备份外已有的新工单或新进度，且导出文件绝不含云同步密钥）。</p>
     <div class="buttons">
       <button type="button" class="primary" id="exportBackupBtn">导出全部学习进度 (.json)</button>
       <button type="button" id="importBackupBtn">导入进度备份 (.json)</button>
@@ -812,7 +848,96 @@ function archive(){
     const topics=w.checks.map(x=>x[0]).concat(w.choice[0]);
     return `<article class="surface archive-entry"><div class="block-head"><div><small>DAY ${pad(n)}</small><h2>${esc(w.title)}</h2></div>${badge(s.certified?"已完成":completed.has(n)?"旧版已完成":"学习中")}</div><p>${esc(w.deliverable)} · 案例检核 ${scored(n,s)} / 3</p>${s.reflection?`<p><b>我的收获</b>　${esc(s.reflection)}</p>`:""}${s.followup?`<p><b>下次验证</b>　${esc(s.followup)}</p>`:""}${s.missed?.length?`<p><b>曾经答错或漏答</b>　${s.missed.map(i=>esc(topics[i])).join("、")}</p>`:""}<div class="buttons">${stageLink(n,"review","看反馈与记录","secondary")}${stageLink(n,"method","复练案例")}</div></article>`;
   }).join(""):pane("你的第一份记录从第 1 天开始",'<p>提交案例答案、实测证据和复盘后，可以在这里回看自己的作品和错题。</p><a class="primary" href="#day-1">开始第 1 天训练</a>');
-  get("archive").innerHTML=titleLine("学习档案","回看你完成的测试工作、答错的案例，以及为下一班留下的验证计划。")+backupCard+portfolioCard+content;
+  get("archive").innerHTML=titleLine("学习档案","回看你完成的测试工作、答错的案例，以及为下一班留下的验证计划。")+cloudSyncCard+backupCard+portfolioCard+content;
+  if(window.QACloudSync){
+    const tokenInput=get("cloudTokenInput"),devInput=get("cloudDeviceInput"),st=get("cloudSyncStatus"),meta=get("cloudMetaLine"),tag=get("cloudSyncTag");
+    const pushBtn=get("cloudPushBtn"),pullBtn=get("cloudPullBtn"),saveBtn=get("cloudSaveCfgBtn"),clearBtn=get("cloudClearCfgBtn");
+    const setBusy=busy=>{cloudSyncBusy=busy;[pushBtn,pullBtn,saveBtn,clearBtn].forEach(b=>{if(b)b.disabled=busy;});};
+    if(cloudSyncBusy)setBusy(true);
+    get("cloudToggleToken").onclick=()=>{
+      const show=tokenInput.type==="password";
+      tokenInput.type=show?"text":"password";
+      get("cloudToggleToken").textContent=show?"隐藏":"显示";
+    };
+    const saveCloudInputs=()=>{
+      const token=tokenInput.value.trim(),deviceLabel=devInput.value.trim()||defaultDev;
+      const saved=QACloudSync.saveConfig({token,deviceLabel});
+      if(!saved){st.className="attention";st.textContent="浏览器存储受限，无法保存密钥配置。";return null;}
+      tag.textContent=saved.token?"已配置密钥 · 可随时同步":"首次需填 1 次密钥";
+      return saved;
+    };
+    saveBtn.onclick=()=>{
+      if(cloudSyncBusy)return;
+      const saved=saveCloudInputs();
+      if(!saved)return;
+      st.className=saved.token?"positive":"attention";
+      st.textContent=saved.token?"密钥已保存在本机浏览器（不上传云端），现在可以点「一键上传」或「一键拉取」。":"密钥已清空，请输入有效的 GitHub 私人密钥。";
+      if(saved.token&&!clearBtn)archive();
+    };
+    if(clearBtn){
+      clearBtn.onclick=()=>{
+        if(cloudSyncBusy)return;
+        if(!window.confirm("确认清除本机保存的 GitHub 同步密钥吗？（不会删除您的本地学习记录和云端存档）"))return;
+        if(!QACloudSync.clearConfig()){
+          st.className="attention";
+          st.textContent="浏览器存储受限，清除本机密钥失败，请检查隐私模式或站点权限后重试。";
+          return;
+        }
+        archive();
+      };
+    }
+    pushBtn.onclick=async()=>{
+      if(cloudSyncBusy)return;
+      const cfg=saveCloudInputs();
+      if(!cfg)return;
+      if(!cfg.token){st.className="attention";st.textContent="请先粘贴并保存你的 GitHub 私人密钥（仅需勾选 gist 权限）。";return;}
+      let reloading=false;
+      setBusy(true);st.className="muted";st.textContent="正在连接 GitHub 私密空间并检查云端版本...";
+      try{
+        let res=await QACloudSync.pushProgress({prefix,tempMap:temporaryStorage,token:cfg.token,deviceLabel:cfg.deviceLabel});
+        if(!res.ok&&res.code==="REMOTE_NEWER"){
+          const force=window.confirm(res.message+"\n\n点击「确定」用当前设备强制覆盖云端；\n点击「取消」放弃覆盖（推荐先点「一键从云端拉取并合并」再上传）。");
+          if(!force){st.className="attention";st.textContent="已取消覆盖上传。建议先点「一键从云端拉取并合并」，确认无误后再上传。";return;}
+          st.textContent="正在强制上传本机最新进度到云端...";
+          res=await QACloudSync.pushProgress({prefix,tempMap:temporaryStorage,token:cfg.token,deviceLabel:cfg.deviceLabel,force:true});
+        }
+        st.className=res.ok?"positive":"attention";
+        st.textContent=res.message;
+        if(res.ok){
+          const latest=QACloudSync.loadConfig();
+          meta.textContent="上次同步："+fmtSyncTime(latest.lastSyncedAt)+(latest.gistId?" ｜ 已绑定私密云存档（ID 尾号 …"+latest.gistId.slice(-6)+"）":"");
+          if(res.mergedConcurrent&&temporaryStorage.size===0){
+            reloading=true;
+            setTimeout(()=>location.reload(),450);
+          }
+        }
+      }finally{if(!reloading)setBusy(false);}
+    };
+    pullBtn.onclick=async()=>{
+      if(cloudSyncBusy)return;
+      const cfg=saveCloudInputs();
+      if(!cfg)return;
+      if(!cfg.token){st.className="attention";st.textContent="请先粘贴并保存你的 GitHub 私人密钥（仅需勾选 gist 权限）。";return;}
+      let reloading=false;
+      setBusy(true);st.className="muted";st.textContent="正在从 GitHub 私密空间查找并拉取最新进度...";
+      try{
+        const res=await QACloudSync.pullProgress({prefix,tempMap:temporaryStorage,token:cfg.token});
+        st.className=res.ok?"positive":"attention";
+        st.textContent=res.message;
+        if(res.ok){
+          const latest=QACloudSync.loadConfig();
+          meta.textContent="上次同步："+fmtSyncTime(latest.lastSyncedAt)+(latest.gistId?" ｜ 已绑定私密云存档（ID 尾号 …"+latest.gistId.slice(-6)+"）":"");
+          if(temporaryStorage.size>0){
+            st.className="attention";
+            st.textContent=res.message+"（提示：本机存储受限，仍有未落盘临时草稿，为避免丢失本次不自动刷新，请先导出 .json 备份。）";
+          }else{
+            reloading=true;
+            setTimeout(()=>location.reload(),450);
+          }
+        }
+      }finally{if(!reloading)setBusy(false);}
+    };
+  }
   get("exportBackupBtn").onclick=()=>{
     const keys={};
     try{
@@ -846,56 +971,37 @@ function archive(){
           const ok=window.confirm("当前浏览器已有 "+existing.length+" 项学习记录。本次将合并导入备份中的 "+entries.length+" 项记录（仅更新备份内包含的项目，不会删除备份外已有的新进度与工单）。确认继续吗？");
           if(!ok){get("backupStatus").textContent="已取消导入，当前浏览器的学习记录未被改动。";return;}
         }
-        const snapshot=new Map(existing.map(full=>[full,localStorage.getItem(full)]));
-        const written=[];
-        try{
-          entries.forEach(([k,v])=>{
-            const clean=k.startsWith(prefix)?k.slice(prefix.length):k;
-            const full=prefix+clean;
-            let nextRaw=typeof v==="string"?v:JSON.stringify(v);
-            if(clean==="completed"){
-              const parsedNew=JSON.parse(nextRaw||"[]");
-              if(!Array.isArray(parsedNew))throw new Error("备份里的 completed 数据格式异常，已中止导入");
-              const parsedOld=snapshot.has(full)?JSON.parse(snapshot.get(full)||"[]"):[];
-              const merged=[...(Array.isArray(parsedOld)?parsedOld:[]),...parsedNew].filter(x=>Number.isInteger(x)&&x>=1&&x<=30);
-              nextRaw=JSON.stringify([...new Set(merged)].sort((a,b)=>a-b));
-            }else if(clean==="desk-v2"&&snapshot.has(full)){
-              try{
-                const oldDesk=JSON.parse(snapshot.get(full)||"{}");
-                const newDesk=JSON.parse(nextRaw||"{}");
-                const mergedDesk={};
-                for(const bucket of ["cases","bugs","handoff"]){
-                  const map=new Map();
-                  for(const item of (Array.isArray(oldDesk?.[bucket])?oldDesk[bucket]:[]))if(item?.id)map.set(item.id,item);
-                  for(const item of (Array.isArray(newDesk?.[bucket])?newDesk[bucket]:[]))if(item?.id)map.set(item.id,item);
-                  mergedDesk[bucket]=[...map.values()];
-                }
-                nextRaw=JSON.stringify(mergedDesk);
-              }catch{}
-            }else if(/^studio-day-\d+$/.test(clean)&&snapshot.has(full)){
-              try{
-                const oldS=JSON.parse(snapshot.get(full)||"{}");
-                const newS=JSON.parse(nextRaw||"{}");
-                if(oldS&&newS&&typeof oldS==="object"&&typeof newS==="object"){
-                  const merged={...oldS,...newS};
-                  if(oldS.legacyRowsBackup&&!newS.legacyRowsBackup)merged.legacyRowsBackup=oldS.legacyRowsBackup;
-                  if(oldS.evidence&&!newS.evidence)merged.evidence=oldS.evidence;
-                  if(oldS.unlockedRows||newS.unlockedRows)merged.unlockedRows={...(oldS.unlockedRows||{}),...(newS.unlockedRows||{})};
-                  nextRaw=JSON.stringify(merged);
-                }
-              }catch{}
-            }
-            localStorage.setItem(full,nextRaw);
-            written.push(full);
-          });
-        }catch(writeErr){
-          let rollbackFailed=false;
-          written.forEach(full=>{if(!snapshot.has(full)){try{localStorage.removeItem(full);}catch{rollbackFailed=true;}}});
-          written.forEach(full=>{if(snapshot.has(full)){try{localStorage.setItem(full,snapshot.get(full));}catch{rollbackFailed=true;}}});
-          throw new Error(rollbackFailed?"导入失败且部分原记录未能自动恢复，请重新导入完整备份文件":(writeErr?.message||"浏览器存储空间不足或写入受限，已自动回滚保留原有记录"));
+        const normalizedKeys={};
+        entries.forEach(([k,v])=>{
+          const cleanKey=k.startsWith(prefix)?k.slice(prefix.length):k;
+          if(!cleanKey||/token|secret|auth|cloud-auth/i.test(cleanKey))return;
+          normalizedKeys[cleanKey]=typeof v==="string"?v:JSON.stringify(v);
+        });
+        if(!Object.keys(normalizedKeys).length)throw new Error("备份文件里没有可导入的学习记录");
+        if(window.QACloudSync){
+          QACloudSync.mergeLocalKeys(normalizedKeys,prefix,localStorage,temporaryStorage);
+        }else{
+          const snapshot=new Map(existing.map(full=>[full,localStorage.getItem(full)]));
+          const written=[];
+          try{
+            Object.entries(normalizedKeys).forEach(([cleanKey,nextRaw])=>{
+              const full=prefix+cleanKey;
+              localStorage.setItem(full,nextRaw);
+              written.push(full);
+            });
+          }catch(writeErr){
+            let rollbackFailed=false;
+            written.forEach(full=>{if(!snapshot.has(full)){try{localStorage.removeItem(full);}catch{rollbackFailed=true;}}});
+            written.forEach(full=>{if(snapshot.has(full)){try{localStorage.setItem(full,snapshot.get(full));}catch{rollbackFailed=true;}}});
+            throw new Error(rollbackFailed?"导入失败且部分原记录未能自动恢复，请重新导入完整备份文件":(writeErr?.message||"浏览器存储空间不足或写入受限，已自动回滚保留原有记录"));
+          }
         }
-        get("backupStatus").textContent="已安全合并导入 "+entries.length+" 项学习记录（未删除备份外已有记录），正在刷新页面...";
-        setTimeout(()=>location.reload(),300);
+        if(temporaryStorage.size>0){
+          get("backupStatus").textContent="已合并导入 "+Object.keys(normalizedKeys).length+" 项记录，但本机仍有未落盘临时草稿，为避免丢失本次不自动刷新。";
+        }else{
+          get("backupStatus").textContent="已安全合并导入 "+Object.keys(normalizedKeys).length+" 项学习记录（未删除备份外已有记录），正在刷新页面...";
+          setTimeout(()=>location.reload(),300);
+        }
       }catch(err){
         get("backupStatus").textContent="导入失败："+(err?.message||"请确认选择的是 QA-CAMP-学习进度备份.json");
       }

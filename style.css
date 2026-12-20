@@ -227,6 +227,10 @@ legend{font-weight:650;padding:0 5px}.option,.exam-option,.coach-options label{d
 .studio-ref-box{margin-top:10px}
 .studio-ref-box ul{margin:6px 0 0;padding-left:20px}
 .studio-ref-box li{margin-bottom:5px;font-size:.9rem}
+.cloud-sync-card{border-left:4px solid var(--teal);background:#fbfefd}
+.cloud-token-row{display:flex;gap:8px;align-items:stretch}
+.cloud-token-row input{flex:1;min-width:0}
+.cloud-token-row button{flex:none;white-space:nowrap;padding:6px 12px}
 @media(max-width:940px){.triage-layout{grid-template-columns:1fr}.pipeline-steps{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(max-width:580px){
   html,body{overflow-x:clip}

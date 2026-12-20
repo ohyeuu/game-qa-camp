@@ -37,9 +37,9 @@ function explain(t){
 }
 function card(t,r){
  const details=definitions[t].filter(d=>!["title","build"].includes(d[0])).filter(d=>r[d[0]]).map(([k,name])=>'<dt>'+esc(name)+'</dt><dd>'+esc(showValue(t,k,r[k]))+'</dd>').join("");
- const flow=t==="bugs"?'<ol class="history">'+r.history.map(h=>'<li>'+esc(statuses[h.state])+' · '+esc(h.note)+'</li>').join('')+'</ol>':'';
+ const flow=t==="bugs"?'<ol class="history">'+(Array.isArray(r.history)?r.history:[]).map(h=>'<li>'+esc(statuses[h?.state])+' · '+esc(h?.note)+'</li>').join('')+'</ol>':'';
  const next=t==="bugs"?(transitions[r.status]??[]):[];
- return '<details class="record"><summary>'+esc(r.id)+' · '+esc(r.title)+' <span class="tag">'+esc(statusOf(t,r))+'</span></summary><div class="record-body"><p class="muted">班次 '+r.shift+' · '+esc(deskVersions[r.build])+'</p><dl>'+details+'</dl>'+flow+'<button data-edit="'+r.id+'">编辑记录</button>'+(next.length?'<form class="flow-form" data-flow="'+r.id+'"><label class="field">更新状态<select name="status">'+next.map(n=>'<option value="'+n+'">'+statuses[n]+'</option>').join('')+'</select></label><label class="field">更新依据<input name="note" required maxlength="600" placeholder="构建、复测结果或下一步"></label><button>保存流转</button></form>':'')+'</div></details>';
+ return '<details class="record"><summary>'+esc(r.id)+' · '+esc(r.title)+' <span class="tag">'+esc(statusOf(t,r))+'</span></summary><div class="record-body"><p class="muted">班次 '+esc(r.shift)+' · '+esc(deskVersions[r.build])+'</p><dl>'+details+'</dl>'+flow+'<button data-edit="'+esc(r.id)+'">编辑记录</button>'+(next.length?'<form class="flow-form" data-flow="'+esc(r.id)+'"><label class="field">更新状态<select name="status">'+next.map(n=>'<option value="'+esc(n)+'">'+esc(statuses[n])+'</option>').join('')+'</select></label><label class="field">更新依据<input name="note" required maxlength="600" placeholder="构建、复测结果或下一步"></label><button>保存流转</button></form>':'')+'</div></details>';
 }
 function persistDesk(latest){return save("desk-v2",latest);}
 function renderDesk(notice=""){
@@ -47,7 +47,7 @@ function renderDesk(notice=""){
  document.querySelectorAll("[data-desk]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.desk===selected));
  const r=data[selected].find(x=>x.id===editing);const suggested=day===18?"k0":day===19?"k2":build.value;const defaults=r??{build:suggested,env:suggested.startsWith("k")?"UnityEditor":"网页模拟"};
  const counts=selected==="cases"?["pass","fail","blocked","notrun"].map(k=>showValue("cases","result",k)+" "+data.cases.filter(x=>x.build===defaults.build&&x.result===k).length).join(" · "):"";
- $("deskBody").innerHTML='<div class="desk-head"><div><h3>'+({cases:"执行记录",bugs:"缺陷工单",handoff:"交接日报"}[selected])+'</h3><p class="muted">'+explain(selected)+'</p></div><span class="tag">'+data[selected].length+' 条本地记录</span></div>'+(counts?'<p class="build-brief">当前构建 '+esc(deskVersions[defaults.build])+'：'+counts+'</p>':'')+'<details id="deskFormBox" '+(r||!data[selected].length?"open":"")+'><summary>'+ (r?"编辑 "+r.id:"新建记录")+'</summary><form id="deskForm" class="field-grid">'+definitions[selected].map(f=>fld(f,defaults,selected!=="cases"||!emptyCase.includes(f[0]))).join("")+'<div class="wide buttons"><button type="submit">保存记录</button>'+(r?'<button id="cancelEdit" type="button">取消编辑</button>':'')+'</div></form></details><p id="deskNotice" role="status" class="muted">'+esc(notice)+'</p><div id="recordList">'+(data[selected].slice().reverse().map(x=>card(selected,x)).join("")||'<p class="muted">还没有记录。从当前班次的任务开始。</p>')+'</div>';
+ $("deskBody").innerHTML='<div class="desk-head"><div><h3>'+({cases:"执行记录",bugs:"缺陷工单",handoff:"交接日报"}[selected])+'</h3><p class="muted">'+explain(selected)+'</p></div><span class="tag">'+data[selected].length+' 条本地记录</span></div>'+(counts?'<p class="build-brief">当前构建 '+esc(deskVersions[defaults.build])+'：'+counts+'</p>':'')+'<details id="deskFormBox" '+(r||!data[selected].length?"open":"")+'><summary>'+ (r?"编辑 "+esc(r.id):"新建记录")+'</summary><form id="deskForm" class="field-grid">'+definitions[selected].map(f=>fld(f,defaults,selected!=="cases"||!emptyCase.includes(f[0]))).join("")+'<div class="wide buttons"><button type="submit">保存记录</button>'+(r?'<button id="cancelEdit" type="button">取消编辑</button>':'')+'</div></form></details><p id="deskNotice" role="status" class="muted">'+esc(notice)+'</p><div id="recordList">'+(data[selected].slice().reverse().map(x=>card(selected,x)).join("")||'<p class="muted">还没有记录。从当前班次的任务开始。</p>')+'</div>';
  $("deskForm").onsubmit=e=>{
   e.preventDefault();const entry=Object.fromEntries([...new FormData(e.target)].map(([k,v])=>[k,v.trim()]));
   if(definitions[selected].some(([k])=>!entry[k]&&!(selected==="cases"&&emptyCase.includes(k)))){$("deskNotice").textContent="请填写所有必填字段，不能只填空格。";return;}
@@ -59,15 +59,16 @@ function renderDesk(notice=""){
   if(target){
    if(editBase){Object.entries(entry).forEach(([k,v])=>{if(editBase[k]!==v)target[k]=v;});}
    else Object.assign(target,entry);
+   target.updatedAt=new Date().toISOString();
   }
-  else{Object.assign(entry,{id:nextDeskId(selected,latest[selected]),shift:day,created:new Date().toISOString()});if(selected==="bugs"){entry.status="new";entry.history=[{state:"new",note:"登记于 "+deskVersions[entry.build]}];}latest[selected].push(entry);}
+  else{Object.assign(entry,{id:nextDeskId(selected,latest[selected]),uid:Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,8),shift:day,created:new Date().toISOString()});if(selected==="bugs"){entry.status="new";entry.history=[{state:"new",note:"登记于 "+deskVersions[entry.build]}];}latest[selected].push(entry);}
   editing=null;editBase=null;const saved=persistDesk(latest);const warn=quality.warnings.length?" 建议复核："+quality.warnings.join("；"):"";renderDesk((saved?"已保存。":"仅本次会话保留，浏览器未允许保存。")+warn);
  };
  if($("cancelEdit"))$("cancelEdit").onclick=()=>{editing=null;editBase=null;renderDesk();};
 }
 document.querySelectorAll("[data-desk]").forEach(b=>{b.onclick=()=>{selected=b.dataset.desk;editing=null;editBase=null;renderDesk();};});
 $("deskBody").addEventListener("click",e=>{const b=e.target.closest("[data-edit]");if(b){editing=b.dataset.edit;const cur=loadDesk()[selected].find(x=>x.id===editing);editBase=cur?{...cur}:null;renderDesk();$("deskFormBox").scrollIntoView({block:"center"});}});
-$("deskBody").addEventListener("submit",e=>{if(!e.target.matches(".flow-form"))return;e.preventDefault();const latest=loadDesk();const x=latest.bugs.find(b=>b.id===e.target.dataset.flow);const v=new FormData(e.target);const n=v.get("status"),note=v.get("note").trim();if(!x||!note||!transitions[x.status]?.includes(n))return;x.status=n;x.history.push({state:n,note});renderDesk(persistDesk(latest)?"流转已保存。":"仅本次会话保留，浏览器未允许保存。");$("recordList").querySelectorAll("details").forEach(d=>{if(d.querySelector("summary").textContent.startsWith(x.id+" ·"))d.open=true;});});
+$("deskBody").addEventListener("submit",e=>{if(!e.target.matches(".flow-form"))return;e.preventDefault();const latest=loadDesk();const x=latest.bugs.find(b=>b.id===e.target.dataset.flow);const v=new FormData(e.target);const n=v.get("status"),note=v.get("note").trim();if(!x||!note||!transitions[x.status]?.includes(n))return;x.status=n;x.history.push({state:n,note});x.updatedAt=new Date().toISOString();renderDesk(persistDesk(latest)?"流转已保存。":"仅本次会话保留，浏览器未允许保存。");$("recordList").querySelectorAll("details").forEach(d=>{if(d.querySelector("summary").textContent.startsWith(x.id+" ·"))d.open=true;});});
 function isDeskFormDirty(){
  const f=$("deskForm");if(!f)return false;
  return [...f.querySelectorAll("input,textarea")].some(el=>String(el.value||"").trim().length>0);
