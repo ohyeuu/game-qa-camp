@@ -97,6 +97,7 @@ function commit(reassess=true) {
     session.certified=false;
     completed.delete(day);persist("completed",[...completed]);
   }
+  if(reassess) session.updatedAt=new Date().toISOString();
   persist(notesKey(day),session);
 }
 function patchSession(updater,reassess=true){
@@ -442,6 +443,9 @@ function worksheet(n){
     const hadLegacy=Array.isArray(session.rows)&&session.rows.some(r=>Array.isArray(r)&&(String(r[0]||"").trim()||String(r[1]||"").trim()));
     const migrateNote=hadLegacy?`<p class="info-line">已为您自动保留旧表里填过的草稿并搬进对应列（如 S/P 等级已自动预选）。请按下方逐列质检提示补齐完整理由与操作步骤。</p>`:"";
     const sectionsHtml=schema.sections.map(sec=>{
+      const materialBox=sec.caseMaterial?.title&&Array.isArray(sec.caseMaterial.items)&&sec.caseMaterial.items.length
+        ? `<div class="briefing case-material"><span>${esc(sec.caseMaterial.title)}</span><ul>${sec.caseMaterial.items.map(item=>`<li>${esc(item)}</li>`).join("")}</ul></div>`
+        : "";
       const sampleBox=sec.sample?`<details class="fold"><summary>不确定写法格式？点我看本表【异题示范】（不同游戏场景，禁止直接粘贴照抄）</summary><div class="example"><p><strong>【${esc(sec.sample.rowLabel)}】各列合格写法参考：</strong></p><ul>${sec.columns.map(col=>{
         const rawVal=sec.sample.cells?.[col.key]||"";
         const displayVal=col.type==="select"?(col.options.find(([k])=>k===rawVal)?.[1]||rawVal):rawVal;
@@ -472,6 +476,7 @@ function worksheet(n){
       return `<div class="studio-sheet-section">
         <div class="desk-head"><h3>${esc(sec.title)}</h3><span class="tag">${esc(sec.toolTag)}</span></div>
         <p class="muted">${esc(sec.subtitle)}</p>
+        ${materialBox}
         ${sampleBox}
         ${rowsHtml}
       </div>`;

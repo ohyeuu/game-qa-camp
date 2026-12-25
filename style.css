@@ -227,6 +227,9 @@ legend{font-weight:650;padding:0 5px}.option,.exam-option,.coach-options label{d
 .studio-ref-box{margin-top:10px}
 .studio-ref-box ul{margin:6px 0 0;padding-left:20px}
 .studio-ref-box li{margin-bottom:5px;font-size:.9rem}
+.case-material{margin:10px 0 12px}
+.case-material ul{margin:8px 0 0;padding-left:20px}
+.case-material li{margin-bottom:6px;line-height:1.55}
 .cloud-sync-card{border-left:4px solid var(--teal);background:#fbfefd}
 .cloud-token-row{display:flex;gap:8px;align-items:stretch}
 .cloud-token-row input{flex:1;min-width:0}

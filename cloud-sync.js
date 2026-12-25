@@ -1,10 +1,20 @@
 (function (root, factory) {
   "use strict";
-  if (typeof module === "object" && module.exports) module.exports = factory();
-  else if (typeof define === "function" && define.amd) define([], factory);
-  else root.QACloudSync = factory();
-})(globalThis, function () {
+  if (typeof module === "object" && module.exports) {
+    let ws = null;
+    try { ws = require("./qa-worksheets.js"); } catch {}
+    module.exports = factory(ws);
+  } else if (typeof define === "function" && define.amd) {
+    define([], function () { return factory(root.QAWorksheets || null); });
+  } else {
+    root.QACloudSync = factory(root.QAWorksheets || null);
+  }
+})(globalThis, function (injectedWorksheets) {
   "use strict";
+
+  function getWorksheets() {
+    return globalThis.QAWorksheets || injectedWorksheets || null;
+  }
 
   const SYNC_FILENAME = "qa-camp-cloud-sync-v1.json";
   const CONFIG_KEY = "qa-camp-cloud-auth-v1";
@@ -226,28 +236,35 @@
     return cellNonempty(row);
   }
 
-  function mergeRow(otherRow, prefRow) {
+  function mergeRow(otherRow, prefRow, tieKeepLonger = false) {
     if (!rowHasContent(prefRow)) return rowHasContent(otherRow) ? otherRow : prefRow;
     if (!rowHasContent(otherRow)) return prefRow;
+    const pickCell = (oCell, pCell) => {
+      if (!cellNonempty(pCell)) return oCell ?? "";
+      if (!cellNonempty(oCell)) return pCell;
+      if (tieKeepLonger && typeof oCell === "string" && typeof pCell === "string" &&
+          clean(oCell).length > clean(pCell).length) return oCell;
+      return pCell;
+    };
     if (Array.isArray(otherRow) && Array.isArray(prefRow)) {
       const len = Math.max(otherRow.length, prefRow.length);
       const out = [];
       for (let j = 0; j < len; j++) {
-        out.push(cellNonempty(prefRow[j]) ? prefRow[j] : (otherRow[j] ?? ""));
+        out.push(pickCell(otherRow[j], prefRow[j]));
       }
       return out;
     }
     if (isRecord(otherRow) && isRecord(prefRow)) {
       const out = { ...otherRow };
       for (const [k, v] of Object.entries(prefRow)) {
-        if (cellNonempty(v) || !cellNonempty(out[k])) out[k] = v;
+        out[k] = pickCell(out[k], v);
       }
       return out;
     }
     return isRecord(prefRow) ? prefRow : (isRecord(otherRow) ? otherRow : prefRow);
   }
 
-  function mergeRows(otherRows, prefRows) {
+  function mergeRows(otherRows, prefRows, tieKeepLonger = false) {
     const oArr = Array.isArray(otherRows) ? otherRows : [];
     const pArr = Array.isArray(prefRows) ? prefRows : [];
     if (!pArr.length) return oArr;
@@ -257,7 +274,7 @@
     for (let i = 0; i < len; i++) {
       if (i >= pArr.length) out.push(oArr[i]);
       else if (i >= oArr.length) out.push(pArr[i]);
-      else out.push(mergeRow(oArr[i], pArr[i]));
+      else out.push(mergeRow(oArr[i], pArr[i], tieKeepLonger));
     }
     return out;
   }
@@ -306,14 +323,66 @@
     return merged;
   }
 
-  function mergeDay(local, remote, preferLocalDraft = false) {
+  function convertLegacyRow(dayNum, rowIndex, legacyArr, sampleObjRow) {
+    const a = String(legacyArr?.[0] ?? "");
+    const b = String(legacyArr?.[1] ?? "");
+    const ws = Number.isInteger(dayNum) ? getWorksheets() : null;
+    const flat = ws?.getSchemaFlatRows?.(dayNum);
+    const meta = Array.isArray(flat) ? flat[rowIndex] : null;
+    if (meta?.section && meta?.row) {
+      const mapped = typeof meta.row.legacyMap === "function" ? meta.row.legacyMap(a, b) : {};
+      const cleanObj = {};
+      for (const col of meta.section.columns) cleanObj[col.key] = String(mapped[col.key] ?? "");
+      return cleanObj;
+    }
+    if (isRecord(sampleObjRow)) {
+      const keys = Object.keys(sampleObjRow);
+      const out = Object.fromEntries(keys.map(k => [k, ""]));
+      if (keys[0]) out[keys[0]] = a;
+      if (keys[1]) out[keys[1]] = b;
+      return out;
+    }
+    return { colA: a, colB: b };
+  }
+
+  function alignCrossFormatRows(dayNum, rowsA, rowsB) {
+    const arrA = Array.isArray(rowsA) ? rowsA : [];
+    const arrB = Array.isArray(rowsB) ? rowsB : [];
+    const hasArrA = arrA.some(Array.isArray), hasObjA = arrA.some(isRecord);
+    const hasArrB = arrB.some(Array.isArray), hasObjB = arrB.some(isRecord);
+    if (!((hasArrA && hasObjB) || (hasArrB && hasObjA))) {
+      return { rowsA, rowsB, legacyBackup: null };
+    }
+    const sampleObj = [...arrA, ...arrB].find(isRecord) || null;
+    const legacySource = hasArrA && arrA.some(r => Array.isArray(r) && rowHasContent(r)) ? arrA
+      : (hasArrB && arrB.some(r => Array.isArray(r) && rowHasContent(r)) ? arrB : null);
+    const legacyBackup = legacySource
+      ? legacySource.map(r => Array.isArray(r) ? [String(r[0] ?? ""), String(r[1] ?? "")] : ["", ""])
+      : null;
+    const norm = list => list.map((r, idx) => Array.isArray(r) ? convertLegacyRow(dayNum, idx, r, sampleObj) : r);
+    return {
+      rowsA: Array.isArray(rowsA) ? norm(arrA) : rowsA,
+      rowsB: Array.isArray(rowsB) ? norm(arrB) : rowsB,
+      legacyBackup
+    };
+  }
+
+  function mergeDay(local, remote, preferLocalDraft = false, dayNum = null, remoteRefTs = NaN) {
+    const locTs = Date.parse(local.updatedAt || "");
+    const remTs = Number.isFinite(Date.parse(remote.updatedAt || ""))
+      ? Date.parse(remote.updatedAt) : remoteRefTs;
+    const localNewer = (Number.isFinite(locTs) && Number.isFinite(remTs) && locTs > remTs) ||
+      (Number.isFinite(locTs) && !Number.isFinite(remTs));
+    const noTimestamps = !Number.isFinite(locTs) && !Number.isFinite(Date.parse(remote.updatedAt || "")) &&
+      local.certified !== true && remote.certified !== true && !preferLocalDraft;
     const keepLocal = (local.certified === true && remote.certified !== true) ||
-      (preferLocalDraft && remote.certified !== true);
+      ((preferLocalDraft || localNewer) && remote.certified !== true);
     const [other, preferred] = keepLocal ? [remote, local] : [local, remote];
     const result = { ...other, ...preferred };
     if (local.certified === true || remote.certified === true) result.certified = true;
-    if (Array.isArray(other.rows) || Array.isArray(preferred.rows)) {
-      result.rows = mergeRows(other.rows, preferred.rows);
+    const aligned = alignCrossFormatRows(dayNum, other.rows, preferred.rows);
+    if (Array.isArray(aligned.rowsA) || Array.isArray(aligned.rowsB)) {
+      result.rows = mergeRows(aligned.rowsA, aligned.rowsB, noTimestamps);
     }
     if (Array.isArray(other.answers) || Array.isArray(preferred.answers)) {
       const prefLocked = preferred.certified === true && other.certified !== true;
@@ -325,7 +394,15 @@
       result.tries = Math.max(Number(other.tries) || 0, Number(preferred.tries) || 0);
     }
     for (const field of ["legacyRowsBackup", "evidence", "reflection", "followup", "extension"]) {
-      if (!nonempty(preferred[field]) && nonempty(other[field])) result[field] = other[field];
+      if (!nonempty(preferred[field]) && nonempty(other[field])) {
+        result[field] = other[field];
+      } else if (noTimestamps && typeof other[field] === "string" && typeof preferred[field] === "string" &&
+          clean(other[field]).length > clean(preferred[field]).length) {
+        result[field] = other[field];
+      }
+    }
+    if (!nonempty(result.legacyRowsBackup) && nonempty(aligned.legacyBackup)) {
+      result.legacyRowsBackup = aligned.legacyBackup;
     }
     if (isRecord(other.samples) || isRecord(preferred.samples)) {
       result.samples = mergeSamples(other.samples, preferred.samples);
@@ -539,16 +616,21 @@
       }
       return JSON.stringify(out);
     }
-    const day = /^studio-day-\d+$/.test(key);
-    if (key !== "desk-v2" && !day && !DICTIONARIES.has(key)) return raw;
+    const dayMatch = key.match(/^studio-day-(\d+)$/);
+    if (key !== "desk-v2" && !dayMatch && !DICTIONARIES.has(key)) return raw;
     const local = parseRecord(previous ?? "{}");
     const remote = parseRecord(raw);
     if (key === "desk-v2") return JSON.stringify(mergeDesk(local, remote));
-    if (day) return JSON.stringify(mergeDay(local, remote, Boolean(context.tempKeys?.has(key))));
+    if (dayMatch) {
+      return JSON.stringify(mergeDay(
+        local, remote, Boolean(context.tempKeys?.has(key) || context.remoteNoNewer),
+        Number(dayMatch[1]), context.remoteRefTs
+      ));
+    }
     return JSON.stringify(mergeDictionary(key, local, remote));
   }
 
-  function mergeLocalKeys(remoteKeys, prefix = PREFIX, storage = globalThis.localStorage, tempMap) {
+  function mergeLocalKeys(remoteKeys, prefix = PREFIX, storage = globalThis.localStorage, tempMap, mergeMeta = {}) {
     if (!isRecord(remoteKeys)) throw invalidData();
     // 先把所有值校验、合并好，避免遇到坏存档时只写了一半。
     const days = Object.prototype.hasOwnProperty.call(remoteKeys, "completed")
@@ -574,6 +656,8 @@
     };
     const context = {
       tempKeys,
+      remoteNoNewer: mergeMeta?.remoteNoNewer === true,
+      remoteRefTs: Number.isFinite(mergeMeta?.remoteRefTs) ? mergeMeta.remoteRefTs : NaN,
       localPyPassed: localBaseline.get("py-audit-passed-v1")?.trim() === "true",
       remotePyPassed: typeof remoteKeys["py-audit-passed-v1"] === "string" &&
         remoteKeys["py-audit-passed-v1"].trim() === "true",
@@ -849,7 +933,13 @@
       const content = await readGistFileContent(remote.file, fetchImpl);
       const payload = parseRecord(content);
       if (payload.format !== SYNC_FORMAT || !isRecord(payload.keys)) throw invalidData();
-      const { appliedCount } = mergeLocalKeys(payload.keys, prefix, storage, tempMap);
+      const lastTs = Date.parse(config.lastRemoteUpdatedAt || "");
+      const remUpdatedTs = Date.parse(remote.updated_at || "");
+      const expTs = Date.parse(payload.exportedAt || "");
+      const remoteNoNewer = Number.isFinite(lastTs) && Number.isFinite(remUpdatedTs) && remUpdatedTs <= lastTs &&
+        (!remote.version || !config.lastRemoteVersion || remote.version === config.lastRemoteVersion);
+      const remoteRefTs = Number.isFinite(expTs) ? expTs : remUpdatedTs;
+      const { appliedCount } = mergeLocalKeys(payload.keys, prefix, storage, tempMap, { remoteNoNewer, remoteRefTs });
       saveConfig({
         gistId: remote.id, lastSyncedAt: new Date().toISOString(), lastRemoteUpdatedAt: remote.updated_at,
         ...(remote.version ? { lastRemoteVersion: remote.version } : {})
