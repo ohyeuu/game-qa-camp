@@ -842,6 +842,30 @@
   };
   const SEVERITY_OPTS = ["S1", "S2", "S3", "S4", "待定", "不适用"];
   const PRIORITY_OPTS = ["P0", "P1", "P2", "待定", "不适用"];
+  const SEVERITY_LABELS = {
+    S1: "S1 · 阻断（崩溃 / 死档 / 丢付费资产）",
+    S2: "S2 · 重大（主流程卡住、无轻松绕行）",
+    S3: "S3 · 一般（局部功能受损或可绕行）",
+    S4: "S4 · 轻微（错字 / 轻微显示，不影响操作）",
+    "待定": "待定（已见故障现象，待补齐证据后再定级）",
+    "不适用": "不适用（非独立待修 Bug：阻塞 / WAD / 重复副单关闭等）"
+  };
+  const PRIORITY_LABELS = {
+    P0: "P0 · 立即处理（挡发版 / 挡提审 / 丢资产）",
+    P1: "P1 · 当前版本修复",
+    P2: "P2 · 后续版本排期",
+    "待定": "待定（待补齐证据确认影响后再排期）",
+    "不适用": "不适用（不单独进入修复排期）"
+  };
+  const TRIAGE_RUBRIC_FOLD = `<details class="fold"><summary>不确定 S1–S4 / P0–P2 /「待定」与「不适用」怎么选？点我看真实工单分诊口径</summary>
+    <div class="example">
+      <ul>
+        <li><strong>为什么关闭或非 Bug 的单子也有这两个框？</strong>真实工单系统（Jira / TAPD / 禅道）每张单固定自带「严重度」「优先级」字段，不会因关单而消失，所以需要你知道什么时候填等级、什么时候填「待定」或「不适用」。</li>
+        <li><strong>严重度（看玩家受损有多重）：</strong><code>S1</code> 闪退/死档/丢付费资产；<code>S2</code> 主线或核心功能卡住无绕行；<code>S3</code> 局部受损或有绕行；<code>S4</code> 错字等轻微显示问题（注意：哪怕是 <code>S4</code> 错字，若挡住明天合规提审，优先级也要给 <code>P0</code>）。</li>
+        <li><strong>「待定」 vs 「不适用」：</strong>看到真实故障表现但<strong>缺版本号、缺基线对照或乱猜根因</strong> → 打回补证，选<strong>「待定」</strong>；压根<strong>不作为独立新 Bug 排期</strong>（按设计工作 WAD、账号权限未通记阻塞、网页冒充真机的假日报、<strong>关联主单后直接关闭的重复副单</strong>）→ 选<strong>「不适用」</strong>（重复副单在部分强制必填系统里也可镜像主单等级备查，本站两种填法均算满分）。</li>
+      </ul>
+    </div>
+  </details>`;
 
   function renderTriageView() {
     const host = document.getElementById("triage");
@@ -859,6 +883,7 @@
         <span class="tag">已通关 ${passedCount} / ${QAQuality.TRIAGE_BANK.length} 个标本</span>
       </div>
       <p class="section-copy">模拟真实研发分诊会：遇到缺构建、把猜测当原因、正常设计(WAD)、重复单或阻断合同时，先定流转动作和 S/P，再用事实写清判据。</p>
+      ${TRIAGE_RUBRIC_FOLD}
       <div class="triage-layout">
         <aside class="panel triage-list" aria-label="分诊标本列表">
           <h3>选择工单标本</h3>
@@ -892,13 +917,13 @@
             <label class="field">2. 严重度 (Severity)
               <select name="severity" required>
                 <option value="">请选择</option>
-                ${SEVERITY_OPTS.map(s => `<option value="${s}" ${saved.severity === s ? "selected" : ""}>${esc(s)}</option>`).join("")}
+                ${SEVERITY_OPTS.map(s => `<option value="${s}" ${saved.severity === s ? "selected" : ""}>${esc(SEVERITY_LABELS[s] || s)}</option>`).join("")}
               </select>
             </label>
             <label class="field">3. 优先级 (Priority)
               <select name="priority" required>
                 <option value="">请选择</option>
-                ${PRIORITY_OPTS.map(p => `<option value="${p}" ${saved.priority === p ? "selected" : ""}>${esc(p)}</option>`).join("")}
+                ${PRIORITY_OPTS.map(p => `<option value="${p}" ${saved.priority === p ? "selected" : ""}>${esc(PRIORITY_LABELS[p] || p)}</option>`).join("")}
               </select>
             </label>
             <label class="field wide">4. 分诊理由与依据（为什么这样流转/定级，或需要补什么证？）
@@ -1644,6 +1669,7 @@ def run_shop_check(game):
         blocks.push(`<section class="surface lesson-pane" id="dayTriagePane">
           <div class="desk-head"><h2>本日必做 · 缺陷分诊实战（${items.filter(c => tProg[c.id]?.score === 100).length} / ${items.length} 满分）</h2><span class="tag">与分诊练兵场进度同步</span></div>
           <p class="muted">直接在这里完成本天对应的真实工单标本，完成后自动计入本日交付检查。</p>
+          ${TRIAGE_RUBRIC_FOLD}
           ${items.map(item => {
             const saved = tProg[item.id] || {};
             return `<div class="record">
@@ -1659,13 +1685,13 @@ def run_shop_check(game):
                 <label class="field">2. 严重度
                   <select name="severity" required>
                     <option value="">请选择</option>
-                    ${SEVERITY_OPTS.map(s => `<option value="${s}" ${saved.severity === s ? "selected" : ""}>${esc(s)}</option>`).join("")}
+                    ${SEVERITY_OPTS.map(s => `<option value="${s}" ${saved.severity === s ? "selected" : ""}>${esc(SEVERITY_LABELS[s] || s)}</option>`).join("")}
                   </select>
                 </label>
                 <label class="field">3. 优先级
                   <select name="priority" required>
                     <option value="">请选择</option>
-                    ${PRIORITY_OPTS.map(p => `<option value="${p}" ${saved.priority === p ? "selected" : ""}>${esc(p)}</option>`).join("")}
+                    ${PRIORITY_OPTS.map(p => `<option value="${p}" ${saved.priority === p ? "selected" : ""}>${esc(PRIORITY_LABELS[p] || p)}</option>`).join("")}
                   </select>
                 </label>
                 <label class="field wide">4. 分诊理由与判据
